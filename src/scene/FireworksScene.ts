@@ -14,7 +14,7 @@ type Rocket = {
   traveled: number
   beadGap: number
   headColor: THREE.Color
-  burstKind: 'gold' | 'emerald' | 'white'
+  burstKind: BurstKind
   pendingSide: boolean
 }
 
@@ -53,11 +53,31 @@ type Quality = {
   pixelRatio: number
 }
 
-const GOLD = new THREE.Color(1.0, 0.86, 0.32)
-const GOLD_WHITE = new THREE.Color(1.0, 0.95, 0.78)
-const EMERALD = new THREE.Color(0.45, 1.0, 0.42)
-const LIME = new THREE.Color(0.78, 1.0, 0.45)
-const WARM_WHITE = new THREE.Color(1.0, 0.98, 0.9)
+type BurstKind = 'gold' | 'red' | 'purple' | 'blue' | 'emerald' | 'orange' | 'pink' | 'cyan'
+
+const WHITE = new THREE.Color(1.0, 0.98, 0.94)
+const GOLD = new THREE.Color(1.0, 0.86, 0.28)
+const KIND_ORDER: BurstKind[] = ['gold', 'red', 'purple', 'blue', 'emerald', 'orange', 'pink', 'cyan']
+const KIND_HEAD: Record<BurstKind, THREE.Color> = {
+  gold: new THREE.Color(1.0, 0.88, 0.28),
+  red: new THREE.Color(1.0, 0.28, 0.22),
+  purple: new THREE.Color(0.78, 0.32, 1.0),
+  blue: new THREE.Color(0.28, 0.58, 1.0),
+  emerald: new THREE.Color(0.2, 1.0, 0.48),
+  orange: new THREE.Color(1.0, 0.52, 0.12),
+  pink: new THREE.Color(1.0, 0.38, 0.72),
+  cyan: new THREE.Color(0.2, 0.96, 1.0),
+}
+const KIND_SPARKS: Record<BurstKind, THREE.Color[]> = {
+  gold: [new THREE.Color(1.0, 0.9, 0.3), new THREE.Color(1.0, 0.75, 0.15), WHITE, new THREE.Color(1.0, 0.55, 0.12)],
+  red: [new THREE.Color(1.0, 0.22, 0.18), new THREE.Color(1.0, 0.45, 0.28), new THREE.Color(1.0, 0.7, 0.35), WHITE],
+  purple: [new THREE.Color(0.72, 0.28, 1.0), new THREE.Color(0.95, 0.4, 1.0), new THREE.Color(0.45, 0.2, 1.0), WHITE],
+  blue: [new THREE.Color(0.2, 0.5, 1.0), new THREE.Color(0.45, 0.75, 1.0), new THREE.Color(0.15, 0.85, 1.0), WHITE],
+  emerald: [new THREE.Color(0.15, 1.0, 0.42), new THREE.Color(0.55, 1.0, 0.35), new THREE.Color(0.9, 1.0, 0.45), WHITE],
+  orange: [new THREE.Color(1.0, 0.48, 0.08), new THREE.Color(1.0, 0.7, 0.18), new THREE.Color(1.0, 0.85, 0.35), WHITE],
+  pink: [new THREE.Color(1.0, 0.32, 0.62), new THREE.Color(1.0, 0.55, 0.82), new THREE.Color(1.0, 0.7, 0.85), WHITE],
+  cyan: [new THREE.Color(0.15, 0.95, 1.0), new THREE.Color(0.45, 1.0, 0.85), new THREE.Color(0.7, 1.0, 1.0), WHITE],
+}
 
 function defaultQuality(): Quality {
   const mobile = isMobileDevice()
@@ -83,7 +103,7 @@ function makeGlowTexture(): THREE.CanvasTexture {
   glow.addColorStop(0, 'rgba(255,255,255,1)')
   glow.addColorStop(0.18, 'rgba(255,250,230,0.95)')
   glow.addColorStop(0.42, 'rgba(255,220,140,0.45)')
-  glow.addColorStop(1, 'rgba(0,0,0,0)')
+  glow.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = glow
   g.fillRect(0, 0, size, size)
   const tex = new THREE.CanvasTexture(canvas)
@@ -119,7 +139,7 @@ function makeStarTexture(): THREE.CanvasTexture {
   spike(36, 3.5)
   const core = g.createRadialGradient(0, 0, 0, 0, 0, 22)
   core.addColorStop(0, 'rgba(255,255,255,1)')
-  core.addColorStop(1, 'rgba(255,240,180,0)')
+  core.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = core
   g.beginPath()
   g.arc(0, 0, 22, 0, Math.PI * 2)
@@ -173,15 +193,20 @@ class SpriteCloud {
     const geom = new THREE.PlaneGeometry(1, 1)
     const mat = new THREE.MeshBasicMaterial({
       map: texture,
+      color: 0xffffff,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: false,
-      vertexColors: true,
+      toneMapped: false,
     })
     this.mesh = new THREE.InstancedMesh(geom, mat, capacity)
     this.mesh.frustumCulled = false
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    // InstancedMesh instanceColor defaults to black. Seed white, then overwrite per instance.
+    const white = new THREE.Color(1, 1, 1)
+    for (let i = 0; i < capacity; i++) this.mesh.setColorAt(i, white)
+    if (this.mesh.instanceColor) this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage)
     this.mesh.count = 0
   }
 
@@ -197,7 +222,8 @@ class SpriteCloud {
     this.dummy.scale.setScalar(Math.max(0.001, size))
     this.dummy.updateMatrix()
     this.mesh.setMatrixAt(i, this.dummy.matrix)
-    this.tint.copy(color).multiplyScalar(Math.max(0, alpha))
+    // Keep a floor so additive sparks stay colorful instead of collapsing to black.
+    this.tint.copy(color).multiplyScalar(Math.max(0.2, alpha))
     this.mesh.setColorAt(i, this.tint)
     this.mesh.count = i + 1
   }
@@ -253,6 +279,7 @@ export class FireworksScene {
   private ringGoal = 0
   private lastLaunch = -1000
   private nextGap = 0.35
+  private colorCursor = 0
   private frameTimes: number[] = []
 
   constructor(canvas: HTMLCanvasElement) {
@@ -322,6 +349,7 @@ export class FireworksScene {
       blending: THREE.AdditiveBlending,
       depthTest: false,
       depthWrite: false,
+      toneMapped: false,
     })
     this.blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blitMaterial))
   }
@@ -414,9 +442,9 @@ export class FireworksScene {
     end.y = Math.min(end.y, halfH)
     end.x = THREE.MathUtils.clamp(end.x, -halfW, halfW)
 
-    const kinds: Array<Rocket['burstKind']> = ['gold', 'gold', 'emerald', 'white']
-    const kind = kinds[Math.floor(Math.random() * kinds.length)] ?? 'gold'
-    const headColor = kind === 'emerald' ? EMERALD.clone().lerp(GOLD, 0.35) : GOLD.clone().lerp(GOLD_WHITE, 0.4)
+    const kind = KIND_ORDER[this.colorCursor % KIND_ORDER.length] ?? 'gold'
+    this.colorCursor += 1
+    const headColor = KIND_HEAD[kind].clone().lerp(WHITE, 0.18)
 
     const side = new THREE.Vector3(-(end.y - start.y), end.x - start.x, 0).normalize()
     if (side.lengthSq() < 1e-6) side.set(1, 0, 0)
@@ -470,7 +498,8 @@ export class FireworksScene {
         this.explode(head, rocket.burstKind, this.quality.burstCount, 1)
         if (rocket.pendingSide) {
           const sideAt = head.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.55, 0.08 + Math.random() * 0.2, 0))
-          this.explode(sideAt, rocket.burstKind === 'emerald' ? 'gold' : 'emerald', this.quality.sideCount, 0.55)
+          const nextKind = KIND_ORDER[(KIND_ORDER.indexOf(rocket.burstKind) + 3) % KIND_ORDER.length] ?? 'pink'
+          this.explode(sideAt, nextKind, this.quality.sideCount, 0.55)
         }
         this.rockets.splice(i, 1)
         this.events.onBurst?.()
@@ -523,34 +552,25 @@ export class FireworksScene {
       age: 0,
       life: 0.35,
       size: 0.85 * scale,
-      color: kind === 'emerald' ? LIME.clone() : GOLD_WHITE.clone(),
+      color: WHITE.clone().lerp(KIND_HEAD[kind], 0.25),
     })
     this.flashList.push({
       pos: origin.clone(),
       age: 0,
       life: 0.7,
       size: 2.4 * scale,
-      color: new THREE.Color(1.0, 0.62, 0.22),
+      color: KIND_HEAD[kind].clone().lerp(WHITE, 0.2),
     })
     // A few near-origin beads already falling, for density at the core.
     void gravity
   }
 
-  private sparkColor(kind: Rocket['burstKind']): THREE.Color {
-    const roll = Math.random()
-    if (kind === 'emerald') {
-      if (roll < 0.55) return EMERALD.clone().lerp(LIME, Math.random())
-      if (roll < 0.8) return GOLD.clone()
-      return WARM_WHITE.clone()
-    }
-    if (kind === 'white') {
-      if (roll < 0.5) return WARM_WHITE.clone()
-      if (roll < 0.85) return GOLD_WHITE.clone()
-      return GOLD.clone()
-    }
-    if (roll < 0.55) return GOLD.clone().lerp(GOLD_WHITE, Math.random())
-    if (roll < 0.8) return WARM_WHITE.clone()
-    return EMERALD.clone().lerp(GOLD, 0.4)
+  private sparkColor(kind: BurstKind): THREE.Color {
+    const palette = KIND_SPARKS[kind]
+    const base = (palette[Math.floor(Math.random() * palette.length)] ?? GOLD).clone()
+    if (Math.random() < 0.22) return base.lerp(WHITE, 0.45 + Math.random() * 0.35)
+    if (Math.random() < 0.12) return base.lerp(GOLD, 0.35)
+    return base
   }
 
   private updateSparks(dt: number): void {
