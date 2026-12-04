@@ -1,0 +1,36 @@
+{
+  "name": "loki-palm-fireworks",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "prepare-assets": "node scripts/prepare-assets.mjs",
+    "postinstall": "node scripts/prepare-assets.mjs",
+    "dev": "node scripts/prepare-assets.mjs && vite --host",
+    "build": "node scripts/prepare-assets.mjs && tsc -b && vite build",
+    "preview": "vite preview --host",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "gsap": "^3.15.1",
+    "howler": "^2.2.4",
+    "postprocessing": "^6.39.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "three.quarks": "^0.18.0"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.13",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "description": "掌心烟花：浏览器中用平掌从掌心燃放粒子烟花（MediaPipe + Three.js + UnrealBloom）"
+}
