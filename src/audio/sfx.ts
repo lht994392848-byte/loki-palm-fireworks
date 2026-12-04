@@ -78,6 +78,42 @@ export function playBurst(): void {
   osc.stop(now + 0.26)
 }
 
+
+/** A soft rising whoosh when a shell leaves the palm. */
+export function playLaunch(): void {
+  if (muted) return
+  const audio = getCtx()
+  if (!audio) return
+  const now = audio.currentTime
+  const osc = audio.createOscillator()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(180, now)
+  osc.frequency.exponentialRampToValueAtTime(640, now + 0.28)
+  const oscGain = audio.createGain()
+  oscGain.gain.setValueAtTime(0.0001, now)
+  oscGain.gain.exponentialRampToValueAtTime(0.045, now + 0.04)
+  oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32)
+  osc.connect(oscGain)
+  oscGain.connect(audio.destination)
+  osc.start(now)
+  osc.stop(now + 0.34)
+
+  const noise = audio.createBufferSource()
+  noise.buffer = noiseBuffer(audio, 0.3)
+  const high = audio.createBiquadFilter()
+  high.type = 'highpass'
+  high.frequency.value = 900
+  const noiseGain = audio.createGain()
+  noiseGain.gain.setValueAtTime(0.0001, now)
+  noiseGain.gain.exponentialRampToValueAtTime(0.06, now + 0.03)
+  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26)
+  noise.connect(high)
+  high.connect(noiseGain)
+  noiseGain.connect(audio.destination)
+  noise.start(now)
+  noise.stop(now + 0.28)
+}
+
 export function startFizz(): void {
   if (muted || fizz) return
   const audio = getCtx()

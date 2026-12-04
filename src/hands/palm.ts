@@ -47,7 +47,7 @@ export function palmCenterOf(points: LandmarkLike[]): Vec3 {
   ])
 }
 
-/** Unit normal of the palm from wrist-index-pinky. MediaPipe z points toward the camera when negative. */
+/** Unit normal of the palm from wrist-index-pinky. MediaPipe z toward camera is negative; y is down. */
 export function palmNormalOf(points: LandmarkLike[]): Vec3 {
   const wrist = lm(points, WRIST)
   const index = lm(points, INDEX_MCP)
@@ -65,8 +65,9 @@ export type PalmPose = {
 }
 
 /**
- * Flat, camera-facing palm: four fingers extended, and the palm normal
- * aligned with the camera axis (rejects a sideways hand).
+ * Open, roughly flat palm. Accepts palm facing the camera or tilted upward
+ * (as in the reference: hand held out, fingers spread). Rejects a clearly
+ * edge-on / sideways hand.
  */
 export function evaluatePalm(points: LandmarkLike[], worldPoints?: LandmarkLike[]): PalmPose {
   if (points.length < 21) {
@@ -75,12 +76,17 @@ export function evaluatePalm(points: LandmarkLike[], worldPoints?: LandmarkLike[
 
   const curls = FINGERS.map((f) => fingerCurl(points, f))
   const curlAverage = curls.reduce((s, c) => s + c, 0) / curls.length
-  const extendedCount = curls.filter((c) => c < -0.015).length
-  const open = extendedCount >= 3 && curlAverage < -0.01
+  const extendedCount = curls.filter((c) => c < 0.02).length
+  const open = extendedCount >= 3 && curlAverage < 0.06
 
   const normal = palmNormalOf(worldPoints && worldPoints.length >= 21 ? worldPoints : points)
-  const facingScore = clamp(Math.abs(normal.z) / (length(normal) + 1e-6), 0, 1)
-  const facing = facingScore >= 0.55
+  const ax = Math.abs(normal.x)
+  const ay = Math.abs(normal.y)
+  const az = Math.abs(normal.z)
+  const len = length(normal) + 1e-6
+  // Prefer not being edge-on: upward (ay) or toward-camera (az) should dominate x.
+  const facingScore = clamp((ay + az) / len, 0, 1)
+  const facing = facingScore >= 0.48 && ax < 0.78
 
   return { open, facing, ready: open && facing, extendedCount, facingScore, curlAverage }
 }

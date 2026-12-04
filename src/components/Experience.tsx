@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision'
-import { playBurst, haptic, startFizz, stopFizz, unlockAudio } from '../audio/sfx'
+import { playBurst, playLaunch, haptic, unlockAudio } from '../audio/sfx'
 import { landmarkToPlane, visibleUv, type ViewMetrics } from '../hands/coordinates'
 import { evaluatePalm, palmCenterOf } from '../hands/palm'
 import { clampStep, OneEuroVec3, StableGate } from '../hands/smoother'
@@ -15,10 +15,10 @@ type ExperienceProps = {
 
 const STATUS_TEXT: Record<Exclude<SessionPhase, 'error'>, string> = {
   loading: '正在开启摄像头并加载识别模型…',
-  searching: '请站在光线充足的位置，把一只手伸向镜头，掌心摊开朝前。',
-  'open-palm': '已看到手。请摊开手掌，掌心正对镜头。',
+  searching: '请站在光线充足的位置，伸出一只手平放，五指自然张开，掌心向上或朝向镜头。',
+  'open-palm': '已看到手。请把掌心摊平向上，五指张开。',
   firing: '燃放中',
-  resting: '烟花已熄灭。再次摊开手掌，即可继续。',
+  resting: '烟花已熄灭。再次平放手掌，即可继续。',
 }
 
 function pickHandIndex(result: HandLandmarkerResult, metrics: ViewMetrics): number | null {
@@ -68,8 +68,6 @@ export function Experience({ onClose }: ExperienceProps) {
     const smoother = new OneEuroVec3(1.5, 0.3, 1)
     const gate = new StableGate(6, 8, 280)
     let lastPalm: Vec3 | null = null
-    let lastBurst = 0
-    let startedEmit = false
     let hadFired = false
 
     const onResize = () => {
@@ -96,7 +94,6 @@ export function Experience({ onClose }: ExperienceProps) {
       const plane = scene.planeSize()
       let seen = false
       let ready = false
-      let openButSide = false
 
       if (video.readyState >= 2 && phaseRef.current !== 'error' && phaseRef.current !== 'loading') {
         let result: HandLandmarkerResult | null = null
@@ -112,7 +109,6 @@ export function Experience({ onClose }: ExperienceProps) {
           const world = index !== null ? result?.worldLandmarks[index] : undefined
           const pose = evaluatePalm(points, world)
           ready = pose.ready
-          openButSide = pose.open && !pose.facing
           const palmImg = palmCenterOf(points)
           const raw = landmarkToPlane(palmImg.x, palmImg.y, palmImg.z, metrics, plane.width, plane.height)
           const filtered = smoother.update(raw, now)
@@ -129,32 +125,14 @@ export function Experience({ onClose }: ExperienceProps) {
         scene.setPalm(null, false)
       }
 
-      const emitting = gate.update(ready, now)
-      scene.setEmitting(emitting)
-      if (emitting) {
+      const armed = gate.update(ready, now)
+      scene.setReady(armed)
+      if (armed) {
         hadFired = true
-        if (!startedEmit) {
-          startedEmit = true
-          startFizz()
-          haptic(12)
-          lastBurst = now - 200
-        }
-        if (now - lastBurst > 950) {
-          lastBurst = now
-          scene.triggerBurst()
-          playBurst()
-          haptic([10, 30, 16])
-        }
         if (phaseRef.current !== 'firing' && phaseRef.current !== 'error') setPhaseText('firing')
-      } else {
-        if (startedEmit) {
-          startedEmit = false
-          stopFizz()
-        }
-        if (phaseRef.current !== 'error' && phaseRef.current !== 'loading') {
-          if (!seen) setPhaseText(hadFired ? 'resting' : 'searching')
-          else if (openButSide || seen) setPhaseText('open-palm')
-        }
+      } else if (phaseRef.current !== 'error' && phaseRef.current !== 'loading') {
+        if (!seen) setPhaseText(hadFired ? 'resting' : 'searching')
+        else setPhaseText('open-palm')
       }
 
       scene.update()
@@ -178,6 +156,16 @@ export function Experience({ onClose }: ExperienceProps) {
       }
       if (cancelled) return
       scene = new FireworksScene(canvas)
+      scene.events = {
+        onLaunch: () => {
+          playLaunch()
+          haptic(8)
+        },
+        onBurst: () => {
+          playBurst()
+          haptic([10, 28, 16])
+        },
+      }
       onResize()
       window.addEventListener('resize', onResize)
       setPhaseText('searching')
@@ -190,7 +178,6 @@ export function Experience({ onClose }: ExperienceProps) {
       cancelled = true
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', onResize)
-      stopFizz()
       stop()
       close()
       scene?.dispose()
