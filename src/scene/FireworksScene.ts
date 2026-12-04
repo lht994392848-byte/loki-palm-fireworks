@@ -4,6 +4,9 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { isMobileDevice } from '../support'
 import type { Vec3 } from '../types'
+import type { FireworkTextures } from './textures'
+
+type BurstKind = 'gold' | 'red' | 'purple' | 'blue' | 'emerald' | 'orange' | 'pink' | 'cyan'
 
 type Rocket = {
   start: THREE.Vector3
@@ -30,18 +33,11 @@ type Spark = {
   pos: THREE.Vector3
   vel: THREE.Vector3
   color: THREE.Color
-  size: number
+  width: number
+  length: number
   age: number
   life: number
-  star: boolean
-}
-
-type Flash = {
-  pos: THREE.Vector3
-  age: number
-  life: number
-  size: number
-  color: THREE.Color
+  kind: 'dot' | 'streak' | 'star'
 }
 
 type Quality = {
@@ -50,10 +46,9 @@ type Quality = {
   sideCount: number
   bloomStrength: number
   bloomRadius: number
+  bloomThreshold: number
   pixelRatio: number
 }
-
-type BurstKind = 'gold' | 'red' | 'purple' | 'blue' | 'emerald' | 'orange' | 'pink' | 'cyan'
 
 const WHITE = new THREE.Color(1.0, 0.98, 0.94)
 const GOLD = new THREE.Color(1.0, 0.86, 0.28)
@@ -84,66 +79,30 @@ function defaultQuality(): Quality {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
   return {
     mobile,
-    burstCount: mobile ? 90 : 180,
-    sideCount: mobile ? 22 : 42,
-    bloomStrength: mobile ? 1.25 : 1.7,
-    bloomRadius: mobile ? 0.48 : 0.7,
+    burstCount: mobile ? 180 : 360,
+    sideCount: mobile ? 42 : 80,
+    bloomStrength: mobile ? 0.3 : 0.4,
+    bloomRadius: mobile ? 0.16 : 0.22,
+    bloomThreshold: 0.42,
     pixelRatio: Math.min(dpr, mobile ? 1.35 : 1.75),
   }
 }
 
-function makeGlowTexture(): THREE.CanvasTexture {
+/** Tight pearl disc for the rising trail — a hard core with a very short falloff. */
+function makePearlTexture(): THREE.CanvasTexture {
   const size = 128
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
   const g = canvas.getContext('2d')
   if (!g) return new THREE.CanvasTexture(canvas)
-  const glow = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+  const glow = g.createRadialGradient(64, 64, 0, 64, 64, 36)
   glow.addColorStop(0, 'rgba(255,255,255,1)')
-  glow.addColorStop(0.18, 'rgba(255,250,230,0.95)')
-  glow.addColorStop(0.42, 'rgba(255,220,140,0.45)')
+  glow.addColorStop(0.45, 'rgba(255,255,255,1)')
+  glow.addColorStop(0.7, 'rgba(255,255,255,0.45)')
   glow.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = glow
   g.fillRect(0, 0, size, size)
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.needsUpdate = true
-  return tex
-}
-
-function makeStarTexture(): THREE.CanvasTexture {
-  const size = 128
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const g = canvas.getContext('2d')
-  if (!g) return new THREE.CanvasTexture(canvas)
-  g.translate(64, 64)
-  g.fillStyle = 'rgba(255,255,255,1)'
-  const spike = (len: number, w: number) => {
-    g.beginPath()
-    g.moveTo(0, -len)
-    g.lineTo(w, 0)
-    g.lineTo(0, len)
-    g.lineTo(-w, 0)
-    g.closePath()
-    g.fill()
-  }
-  spike(60, 5)
-  g.rotate(Math.PI / 2)
-  spike(60, 5)
-  g.rotate(Math.PI / 4)
-  spike(36, 3.5)
-  g.rotate(Math.PI / 2)
-  spike(36, 3.5)
-  const core = g.createRadialGradient(0, 0, 0, 0, 0, 22)
-  core.addColorStop(0, 'rgba(255,255,255,1)')
-  core.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = core
-  g.beginPath()
-  g.arc(0, 0, 22, 0, Math.PI * 2)
-  g.fill()
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
@@ -182,6 +141,30 @@ function makeRingTexture(): THREE.CanvasTexture {
   return tex
 }
 
+const _camRight = new THREE.Vector3()
+const _camUp = new THREE.Vector3()
+const _camFwd = new THREE.Vector3()
+const _proj = new THREE.Vector3()
+const _alignQ = new THREE.Quaternion()
+const _axis = new THREE.Vector3()
+
+function alignToVelocity(camQuat: THREE.Quaternion, velocity: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+  _camRight.set(1, 0, 0).applyQuaternion(camQuat)
+  _camUp.set(0, 1, 0).applyQuaternion(camQuat)
+  _camFwd.set(0, 0, 1).applyQuaternion(camQuat)
+  _proj.copy(velocity).addScaledVector(_camFwd, -velocity.dot(_camFwd))
+  if (_proj.lengthSq() < 1e-8) {
+    out.copy(camQuat)
+    return out
+  }
+  _proj.normalize()
+  const angle = Math.atan2(_proj.dot(_camRight), _proj.dot(_camUp))
+  _axis.set(0, 0, 1)
+  _alignQ.setFromAxisAngle(_axis, -angle)
+  out.copy(camQuat).multiply(_alignQ)
+  return out
+}
+
 class SpriteCloud {
   readonly mesh: THREE.InstancedMesh
   private readonly dummy = new THREE.Object3D()
@@ -203,7 +186,6 @@ class SpriteCloud {
     this.mesh = new THREE.InstancedMesh(geom, mat, capacity)
     this.mesh.frustumCulled = false
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    // InstancedMesh instanceColor defaults to black. Seed white, then overwrite per instance.
     const white = new THREE.Color(1, 1, 1)
     for (let i = 0; i < capacity; i++) this.mesh.setColorAt(i, white)
     if (this.mesh.instanceColor) this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage)
@@ -214,16 +196,22 @@ class SpriteCloud {
     this.mesh.count = 0
   }
 
-  push(position: THREE.Vector3, size: number, color: THREE.Color, alpha: number, camQuat: THREE.Quaternion): void {
+  push(
+    position: THREE.Vector3,
+    width: number,
+    height: number,
+    color: THREE.Color,
+    alpha: number,
+    quat: THREE.Quaternion,
+  ): void {
     if (this.mesh.count >= this.capacity) return
     const i = this.mesh.count
     this.dummy.position.copy(position)
-    this.dummy.quaternion.copy(camQuat)
-    this.dummy.scale.setScalar(Math.max(0.001, size))
+    this.dummy.quaternion.copy(quat)
+    this.dummy.scale.set(Math.max(0.001, width), Math.max(0.001, height), 1)
     this.dummy.updateMatrix()
     this.mesh.setMatrixAt(i, this.dummy.matrix)
-    // Keep a floor so additive sparks stay colorful instead of collapsing to black.
-    this.tint.copy(color).multiplyScalar(Math.max(0.2, alpha))
+    this.tint.copy(color).multiplyScalar(Math.max(0.45, alpha))
     this.mesh.setColorAt(i, this.tint)
     this.mesh.count = i + 1
   }
@@ -254,13 +242,12 @@ export class FireworksScene {
   events: FireworksEvents = {}
 
   private readonly scene = new THREE.Scene()
-  private readonly glowTex: THREE.CanvasTexture
-  private readonly starTex: THREE.CanvasTexture
+  private readonly pearlTex: THREE.CanvasTexture
   private readonly ringTex: THREE.CanvasTexture
   private readonly beads: SpriteCloud
-  private readonly sparks: SpriteCloud
+  private readonly streaks: SpriteCloud
+  private readonly streaksAlt: SpriteCloud
   private readonly stars: SpriteCloud
-  private readonly flashes: SpriteCloud
   private readonly bloomPass: UnrealBloomPass
   private readonly composer: EffectComposer
   private readonly blitScene = new THREE.Scene()
@@ -273,7 +260,7 @@ export class FireworksScene {
   private readonly rockets: Rocket[] = []
   private readonly beadList: Bead[] = []
   private readonly sparkList: Spark[] = []
-  private readonly flashList: Flash[] = []
+  private readonly sparkQuat = new THREE.Quaternion()
   private hasPalm = false
   private ready = false
   private ringGoal = 0
@@ -282,7 +269,7 @@ export class FireworksScene {
   private colorCursor = 0
   private frameTimes: number[] = []
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, textures: FireworkTextures) {
     this.quality = defaultQuality()
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -300,15 +287,15 @@ export class FireworksScene {
     this.camera.position.set(0, 0, 6)
     this.camera.lookAt(0, 0, 0)
 
-    this.glowTex = makeGlowTexture()
-    this.starTex = makeStarTexture()
+    this.pearlTex = makePearlTexture()
     this.ringTex = makeRingTexture()
 
-    this.beads = new SpriteCloud(this.glowTex, 256)
-    this.sparks = new SpriteCloud(this.glowTex, this.quality.mobile ? 700 : 1400)
-    this.stars = new SpriteCloud(this.starTex, 180)
-    this.flashes = new SpriteCloud(this.glowTex, 16)
-    this.scene.add(this.beads.mesh, this.sparks.mesh, this.stars.mesh, this.flashes.mesh)
+    const sparkCap = this.quality.mobile ? 900 : 1800
+    this.beads = new SpriteCloud(this.pearlTex, 256)
+    this.streaks = new SpriteCloud(textures.spark, sparkCap)
+    this.streaksAlt = new SpriteCloud(textures.sparkAlt, Math.floor(sparkCap * 0.5))
+    this.stars = new SpriteCloud(textures.star, this.quality.mobile ? 400 : 800)
+    this.scene.add(this.beads.mesh, this.streaks.mesh, this.streaksAlt.mesh, this.stars.mesh)
 
     const ringMat = new THREE.MeshBasicMaterial({
       map: this.ringTex,
@@ -318,16 +305,18 @@ export class FireworksScene {
       depthWrite: false,
       depthTest: false,
       color: 0xb6ffd4,
+      toneMapped: false,
     })
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ringMat)
     const glowMat = new THREE.MeshBasicMaterial({
-      map: this.glowTex,
+      map: this.pearlTex,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: false,
       color: 0x66ffb0,
+      toneMapped: false,
     })
     this.ringGlow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), glowMat)
     this.scene.add(this.ring, this.ringGlow)
@@ -339,7 +328,7 @@ export class FireworksScene {
       new THREE.Vector2(1, 1),
       this.quality.bloomStrength,
       this.quality.bloomRadius,
-      0.12,
+      this.quality.bloomThreshold,
     )
     this.composer.addPass(this.bloomPass)
 
@@ -399,7 +388,6 @@ export class FireworksScene {
     this.updateRockets(dt)
     this.updateBeads(dt)
     this.updateSparks(dt)
-    this.updateFlashes(dt)
     this.updateRing(dt, camQuat)
     this.packSprites(camQuat)
 
@@ -414,13 +402,12 @@ export class FireworksScene {
   dispose(): void {
     this.composer.dispose()
     this.renderer.dispose()
-    this.glowTex.dispose()
-    this.starTex.dispose()
+    this.pearlTex.dispose()
     this.ringTex.dispose()
     this.beads.dispose()
-    this.sparks.dispose()
+    this.streaks.dispose()
+    this.streaksAlt.dispose()
     this.stars.dispose()
-    this.flashes.dispose()
     this.ring.geometry.dispose()
     this.ringGlow.geometry.dispose()
     ;(this.ring.material as THREE.Material).dispose()
@@ -436,7 +423,6 @@ export class FireworksScene {
     const dir = new THREE.Vector3(Math.sin(angle), Math.cos(angle), yaw).normalize()
     const start = this.palm.clone()
     const end = start.clone().addScaledVector(dir, rise)
-    // Keep burst on-screen with a little margin.
     const halfH = height * 0.48
     const halfW = width * 0.46
     end.y = Math.min(end.y, halfH)
@@ -489,10 +475,9 @@ export class FireworksScene {
       rocket.traveled += step
       while (rocket.traveled >= rocket.beadGap) {
         rocket.traveled -= rocket.beadGap
-        this.dropBead(head, rocket.headColor, 0.055 + Math.random() * 0.012, 0.95 + Math.random() * 0.25)
+        this.dropBead(head, rocket.headColor, 0.05 + Math.random() * 0.012, 0.95 + Math.random() * 0.25)
       }
-      // Bright moving tip, not left behind as a lingering bead.
-      this.dropBead(head, rocket.headColor, 0.08, 0.16)
+      this.dropBead(head, rocket.headColor, 0.062, 0.16)
 
       if (t >= 1) {
         this.explode(head, rocket.burstKind, this.quality.burstCount, 1)
@@ -526,43 +511,44 @@ export class FireworksScene {
     }
   }
 
-  private explode(origin: THREE.Vector3, kind: Rocket['burstKind'], count: number, scale: number): void {
-    const gravity = 2.6
+  private explode(origin: THREE.Vector3, kind: BurstKind, count: number, scale: number): void {
     for (let i = 0; i < count; i++) {
       const dir = new THREE.Vector3().randomDirection()
-      // Slightly flatten so the bloom reads as a round chrysanthemum on screen.
       dir.z *= 0.55
       dir.normalize()
-      const speed = (1.15 + Math.random() * 2.35) * scale
+      const speed = (1.7 + Math.random() * 2.8) * scale
       const color = this.sparkColor(kind)
+      const roll = Math.random()
+      const kindName: Spark['kind'] = roll < 0.58 ? 'streak' : roll < 0.9 ? 'dot' : 'star'
+      const length =
+        kindName === 'streak' ? (0.14 + Math.random() * 0.2) * scale : kindName === 'star' ? (0.07 + Math.random() * 0.04) * scale : (0.038 + Math.random() * 0.022) * scale
+      const width =
+        kindName === 'streak' ? (0.024 + Math.random() * 0.016) * scale : length
       this.sparkList.push({
-        pos: origin.clone().addScaledVector(dir, 0.02),
+        pos: origin.clone().addScaledVector(dir, 0.03),
         vel: dir.multiplyScalar(speed),
         color,
-        size: (0.035 + Math.random() * 0.055) * scale,
+        width,
+        length,
         age: 0,
-        life: 0.75 + Math.random() * 0.85,
-        star: Math.random() < 0.08,
+        life: kindName === 'streak' ? 0.85 + Math.random() * 0.7 : 0.7 + Math.random() * 0.7,
+        kind: kindName,
       })
-      this.sparkList[this.sparkList.length - 1]!.vel.y += 0.15
+      this.sparkList[this.sparkList.length - 1]!.vel.y += 0.18
     }
-    // Central bright kernel.
-    this.flashList.push({
-      pos: origin.clone(),
-      age: 0,
-      life: 0.35,
-      size: 0.85 * scale,
-      color: WHITE.clone().lerp(KIND_HEAD[kind], 0.25),
-    })
-    this.flashList.push({
-      pos: origin.clone(),
-      age: 0,
-      life: 0.7,
-      size: 2.4 * scale,
-      color: KIND_HEAD[kind].clone().lerp(WHITE, 0.2),
-    })
-    // A few near-origin beads already falling, for density at the core.
-    void gravity
+    // A few tiny bright kernels, not a large glow ball.
+    for (let i = 0; i < 6; i++) {
+      this.sparkList.push({
+        pos: origin.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0)),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2, 0),
+        color: WHITE.clone().lerp(KIND_HEAD[kind], 0.2),
+        width: 0.04 * scale,
+        length: 0.04 * scale,
+        age: 0,
+        life: 0.22 + Math.random() * 0.12,
+        kind: 'star',
+      })
+    }
   }
 
   private sparkColor(kind: BurstKind): THREE.Color {
@@ -590,15 +576,6 @@ export class FireworksScene {
     }
   }
 
-  private updateFlashes(dt: number): void {
-    for (let i = this.flashList.length - 1; i >= 0; i--) {
-      const flash = this.flashList[i]
-      if (!flash) continue
-      flash.age += dt
-      if (flash.age >= flash.life) this.flashList.splice(i, 1)
-    }
-  }
-
   private updateRing(dt: number, camQuat: THREE.Quaternion): void {
     const visible = this.hasPalm && this.ringGoal > 0.01
     if (this.hasPalm) {
@@ -611,16 +588,15 @@ export class FireworksScene {
     const pulse = 1 + Math.sin(this.clock.elapsedTime * 3.6) * 0.05
     const ringSize = height * 0.085 * pulse
     this.ring.scale.setScalar(ringSize)
-    this.ringGlow.scale.setScalar(ringSize * 0.72)
+    this.ringGlow.scale.setScalar(ringSize * 0.55)
 
     const ringMat = this.ring.material as THREE.MeshBasicMaterial
     const glowMat = this.ringGlow.material as THREE.MeshBasicMaterial
     const goal = this.hasPalm ? this.ringGoal : 0
     ringMat.opacity += (goal * 0.95 - ringMat.opacity) * Math.min(1, dt * 8)
-    glowMat.opacity += (goal * 0.35 - glowMat.opacity) * Math.min(1, dt * 8)
+    glowMat.opacity += (goal * 0.22 - glowMat.opacity) * Math.min(1, dt * 8)
     this.ring.visible = visible || ringMat.opacity > 0.02
     this.ringGlow.visible = this.ring.visible
-    void dt
   }
 
   private packSprites(camQuat: THREE.Quaternion): void {
@@ -628,31 +604,28 @@ export class FireworksScene {
     for (const bead of this.beadList) {
       const t = bead.age / bead.life
       const alpha = t < 0.12 ? t / 0.12 : Math.pow(1 - t, 0.55)
-      this.beads.push(bead.pos, bead.size, bead.color, alpha, camQuat)
+      this.beads.push(bead.pos, bead.size, bead.size, bead.color, alpha, camQuat)
     }
     this.beads.commit()
 
-    this.sparks.begin()
+    this.streaks.begin()
+    this.streaksAlt.begin()
     this.stars.begin()
     for (const spark of this.sparkList) {
       const t = spark.age / spark.life
-      const grow = t < 0.12 ? 0.45 + t * 5 : 1
-      const fade = t < 0.18 ? 1 : Math.pow(1 - (t - 0.18) / 0.82, 1.1)
-      const size = spark.size * grow * (1 - t * 0.25)
-      if (spark.star) this.stars.push(spark.pos, size * 1.6, spark.color, fade, camQuat)
-      else this.sparks.push(spark.pos, size, spark.color, fade, camQuat)
+      const fade = t < 0.12 ? 1 : Math.pow(1 - (t - 0.12) / 0.88, 1.05)
+      const shrink = 1 - t * 0.2
+      if (spark.kind === 'streak') {
+        alignToVelocity(camQuat, spark.vel, this.sparkQuat)
+        const cloud = (Math.floor(spark.length * 997) + Math.floor(spark.width * 911)) % 2 === 0 ? this.streaks : this.streaksAlt
+        cloud.push(spark.pos, spark.width * shrink, spark.length * shrink, spark.color, fade, this.sparkQuat)
+      } else {
+        this.stars.push(spark.pos, spark.width * shrink, spark.length * shrink, spark.color, fade, camQuat)
+      }
     }
-    this.sparks.commit()
+    this.streaks.commit()
+    this.streaksAlt.commit()
     this.stars.commit()
-
-    this.flashes.begin()
-    for (const flash of this.flashList) {
-      const t = flash.age / flash.life
-      const alpha = Math.pow(1 - t, 1.4)
-      const size = flash.size * (0.65 + t * 1.1)
-      this.flashes.push(flash.pos, size, flash.color, alpha * 0.85, camQuat)
-    }
-    this.flashes.commit()
   }
 
   private adaptQuality(dt: number): void {
@@ -660,9 +633,9 @@ export class FireworksScene {
     if (this.frameTimes.length < 45) return
     if (this.frameTimes.length > 90) this.frameTimes.shift()
     const avg = this.frameTimes.reduce((s, n) => s + n, 0) / this.frameTimes.length
-    if (avg > 0.028 && this.quality.burstCount > 60) {
-      this.quality.burstCount = Math.max(60, Math.round(this.quality.burstCount * 0.82))
-      this.quality.sideCount = Math.max(14, Math.round(this.quality.sideCount * 0.85))
+    if (avg > 0.028 && this.quality.burstCount > 90) {
+      this.quality.burstCount = Math.max(90, Math.round(this.quality.burstCount * 0.82))
+      this.quality.sideCount = Math.max(24, Math.round(this.quality.sideCount * 0.85))
     }
   }
 }

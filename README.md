@@ -1,6 +1,6 @@
 # 掌心烟花（恶作剧之火）
 
-平放一只手，五指自然张开。金色火花会从掌心正中升起，到半空再绽放成金、白、翠绿的球状烟花，并连续升起几朵。这是一个可在手机和电脑浏览器里打开的网页原型：点击「开始体验」后才申请摄像头，识别与渲染都在本地完成，画面不会上传。
+平放一只手，五指自然张开。金色火花会从掌心正中升起，到半空再绽放成五彩粒子火花，并连续升起几朵。这是一个可在手机和电脑浏览器里打开的网页原型：点击「开始体验」后才申请摄像头，识别与渲染都在本地完成，画面不会上传。
 
 视觉主线是 **MediaPipe Hand Landmarker + Three.js + UnrealBloom**。每一发都是独立的上升炮弹：掌心绿色光环 → 珠串状金色拖尾向上升 → 在手掌上方较高处球状绽放。没有使用漫威官方模型、贴图、角色立绘或电影音效。
 
@@ -48,3 +48,9 @@ npm run preview
 ```
 
 `npm run build` 会自动准备 MediaPipe 的 WASM 与手部模型文件。
+
+## 素材来源
+
+绽放火花使用了 [Kenney Particle Pack](https://www.kenney.nl/assets/particle-pack) 中的 `spark_05`、`spark_06`、`star_08` 贴图（竖向闪电火花与锐利四角星），经仓库内 `public/textures/kenney/` 随页面一起部署，运行时不依赖外链下载。许可为 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)，作者 Kenney Vleugels（[Kenney.nl](https://kenney.nl)）。本次使用的 GitHub 副本为 [Calinou/kenney-particle-pack](https://github.com/Calinou/kenney-particle-pack)。
+
+没有使用漫威或洛基影视资产、官方模型或电影音效。

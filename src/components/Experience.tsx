@@ -7,6 +7,7 @@ import { clampStep, OneEuroVec3, StableGate } from '../hands/smoother'
 import { useCamera } from '../hooks/useCamera'
 import { useHandLandmarker } from '../hooks/useHandLandmarker'
 import { FireworksScene } from '../scene/FireworksScene'
+import { loadFireworkTextures } from '../scene/textures'
 import type { SessionPhase, Vec3 } from '../types'
 
 type ExperienceProps = {
@@ -155,7 +156,16 @@ export function Experience({ onClose }: ExperienceProps) {
         return
       }
       if (cancelled) return
-      scene = new FireworksScene(canvas)
+      let textures
+      try {
+        textures = await loadFireworkTextures()
+      } catch {
+        if (cancelled) return
+        setPhaseText('error', '烟花粒子贴图加载失败。请刷新页面后重试。')
+        return
+      }
+      if (cancelled) return
+      scene = new FireworksScene(canvas, textures)
       scene.events = {
         onLaunch: () => {
           playLaunch()
